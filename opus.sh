@@ -1,6 +1,6 @@
 #!/bin/bash
-#  Builds libopus for all three current iPhone targets: iPhoneSimulator-i386,
-#  iPhoneOS-armv6, iPhoneOS-armv7.
+#  Builds libopus for iPhoneOS-arm64, iPhoneSimulator-arm64 and
+#  iPhoneSimulator-x86_64.
 #
 #  Copyright 2012 Mike Tigas <mike@tig.as>
 #
@@ -23,7 +23,6 @@
 #  Choose your libopus version and your currently-installed iOS SDK version:
 #
 VERSION=${OPUS_VERSION:-"1.6.1"}
-SDKVERSION=$(xcrun -sdk iphoneos --show-sdk-version)
 MINIOSVERSION=${IOS_MIN_SDK_VERSION:-"15.0"}
 
 ###########################################################################
@@ -39,13 +38,14 @@ if [ "${DEBUG}" == "true" ]; then
     OPT_LDFLAGS=""
     OPT_CONFIG_ARGS="--enable-assertions --disable-asm"
 else
-    OPT_CFLAGS="-O3 -ffast-math -flto -g"
-    OPT_LDFLAGS="-flto"
+    OPT_CFLAGS="-O3 -ffast-math -g"
+    OPT_LDFLAGS=""
     OPT_CONFIG_ARGS=""
 fi
 
 
-ARCHS="arm64 x86_64"
+# Slices to build, as PLATFORM:ARCH
+SLICES="iPhoneOS:arm64 iPhoneSimulator:arm64 iPhoneSimulator:x86_64"
 
 DEVELOPER=`xcode-select -print-path`
 
@@ -53,7 +53,10 @@ REPOROOT=$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$1"
 
 OUTPUTDIR="${REPOROOT}/dependencies"
 mkdir -p "${OUTPUTDIR}/include"
-mkdir -p "${OUTPUTDIR}/lib"
+# remove the old universal library (device + simulator), it would shadow lib/<type>
+rm -f "${OUTPUTDIR}/lib/libopus.a"
+mkdir -p "${OUTPUTDIR}/lib/ios"
+mkdir -p "${OUTPUTDIR}/lib/iossim"
 
 BUILDDIR="${REPOROOT}/build"
 SRCDIR="${BUILDDIR}/src"
@@ -76,30 +79,36 @@ echo "Using opus-${VERSION}.tar.gz"
 tar zxf opus-${VERSION}.tar.gz
 cd "${SRCDIR}/opus-${VERSION}"
 
-for ARCH in ${ARCHS}
+for SLICE in ${SLICES}
 do
-	echo "** Compiling ${ARCH}"
-    if [ "${ARCH}" == "x86_64" ]; then
-        PLATFORM="iPhoneSimulator"
-        HOST="x86_64-apple-darwin"
-    else
-        PLATFORM="iPhoneOS"
-        HOST="aarch64-apple-darwin"
-    fi
+	PLATFORM="${SLICE%%:*}"
+	ARCH="${SLICE##*:}"
+	echo "** Compiling ${PLATFORM} ${ARCH}"
+	if [ "${ARCH}" == "x86_64" ]; then
+		HOST="x86_64-apple-darwin"
+	else
+		HOST="aarch64-apple-darwin"
+	fi
+	if [ "${PLATFORM}" == "iPhoneSimulator" ]; then
+		MIN_VERSION_FLAG="-mios-simulator-version-min=${MINIOSVERSION}"
+	else
+		MIN_VERSION_FLAG="-miphoneos-version-min=${MINIOSVERSION}"
+	fi
 
-    SDK_PATH="${DEVELOPER}/Platforms/${PLATFORM}.platform/Developer/SDKs/${PLATFORM}${SDKVERSION}.sdk"
-    CC=$(xcrun -sdk $(echo ${PLATFORM} | tr '[:upper:]' '[:lower:]') -find clang)
+	PLATFORM_SDK=$(echo ${PLATFORM} | tr '[:upper:]' '[:lower:]')
+	SDK_PATH=$(xcrun -sdk ${PLATFORM_SDK} --show-sdk-path)
+	CC=$(xcrun -sdk ${PLATFORM_SDK} -find clang)
 
-	mkdir -p "${INTERDIR}/${PLATFORM}${SDKVERSION}-${ARCH}.sdk"
+	mkdir -p "${INTERDIR}/${PLATFORM}-${ARCH}"
 
 	./configure \
 		--enable-float-approx --disable-shared --enable-static \
 		--with-pic --disable-extra-programs --disable-doc \
 		--host="${HOST}" \
-		--prefix="${INTERDIR}/${PLATFORM}${SDKVERSION}-${ARCH}.sdk" \
+		--prefix="${INTERDIR}/${PLATFORM}-${ARCH}" \
 		CC="${CC}" \
-		LDFLAGS="${OPT_LDFLAGS} -fPIE -miphoneos-version-min=${MINIOSVERSION} -L${OUTPUTDIR}/lib" \
-		CFLAGS="-arch ${ARCH} ${OPT_CFLAGS} -fPIE -miphoneos-version-min=${MINIOSVERSION} -I${OUTPUTDIR}/include -isysroot ${SDK_PATH}"
+		LDFLAGS="-arch ${ARCH} ${OPT_LDFLAGS} -fPIE ${MIN_VERSION_FLAG} -isysroot ${SDK_PATH}" \
+		CFLAGS="-arch ${ARCH} ${OPT_CFLAGS} -fPIE ${MIN_VERSION_FLAG} -isysroot ${SDK_PATH}"
 
 	make -j8
 	make install
@@ -110,43 +119,16 @@ done
 
 echo "Build library..."
 
-# These are the libs that comprise libopus.
-OUTPUT_LIBS="libopus.a"
-for OUTPUT_LIB in ${OUTPUT_LIBS}; do
-	INPUT_LIBS=""
-	for ARCH in ${ARCHS}; do
-		if [ "${ARCH}" == "x86_64" ]; then
-			PLATFORM="iPhoneSimulator"
-		else
-			PLATFORM="iPhoneOS"
-		fi
-		INPUT_ARCH_LIB="${INTERDIR}/${PLATFORM}${SDKVERSION}-${ARCH}.sdk/lib/${OUTPUT_LIB}"
-		if [ -e $INPUT_ARCH_LIB ]; then
-			INPUT_LIBS="${INPUT_LIBS} ${INPUT_ARCH_LIB}"
-		fi
-	done
-	# Combine the three architectures into a universal library.
-	if [ -n "$INPUT_LIBS"  ]; then
-		echo "** lipo libs"
-		lipo -create $INPUT_LIBS \
-		-output "${OUTPUTDIR}/lib/${OUTPUT_LIB}"
-	else
-		echo "$OUTPUT_LIB does not exist, skipping (are the dependencies installed?)"
-	fi
-done
+# device: arm64 only
+cp "${INTERDIR}/iPhoneOS-arm64/lib/libopus.a" "${OUTPUTDIR}/lib/ios/libopus.a"
 
-for ARCH in ${ARCHS}; do
-	if [ "${ARCH}" == "x86_64" ]; then
-		PLATFORM="iPhoneSimulator"
-	else
-		PLATFORM="iPhoneOS"
-	fi
-	cp -R ${INTERDIR}/${PLATFORM}${SDKVERSION}-${ARCH}.sdk/include/* ${OUTPUTDIR}/include/
-	if [ $? == "0" ]; then
-		break
-	fi
-done
+# simulator: arm64 + x86_64
+lipo -create \
+	"${INTERDIR}/iPhoneSimulator-arm64/lib/libopus.a" \
+	"${INTERDIR}/iPhoneSimulator-x86_64/lib/libopus.a" \
+	-output "${OUTPUTDIR}/lib/iossim/libopus.a"
 
+cp -R "${INTERDIR}/iPhoneOS-arm64/include/"* "${OUTPUTDIR}/include/"
 
 ####################
 

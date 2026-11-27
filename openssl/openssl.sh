@@ -32,7 +32,7 @@ DEFAULTVERSION="3.5.5"
 #DEFAULTTARGETS="ios-sim-cross-x86_64 ios64-cross-arm64 ios-cross-armv7s ios-cross-armv7 tvos-sim-cross-x86_64 tvos64-cross-arm64 macos64-x86_64"
 DEFAULTARCHS="ios_x86_64 ios_arm64 tv_x86_64 tv_arm64 mac_x86_64 watchos_armv7k watchos-arm64_32"
 #DEFAULTTARGETS="ios-sim-cross-x86_64 ios64-cross-arm64 tvos-sim-cross-x86_64 tvos64-cross-arm64 macos64-x86_64 watchos-cross-armv7k watchos-cross-arm64_32"
-DEFAULTTARGETS="ios-sim-cross-x86_64 ios64-cross-arm64" # iOS 15+ only
+DEFAULTTARGETS="ios-sim-cross-x86_64 ios-sim-cross-arm64 ios64-cross-arm64" # iOS 15+ only
 
 # Init optional env variables (use available variable or default to empty string)
 CURL_OPTIONS="${CURL_OPTIONS:-}"
@@ -175,8 +175,11 @@ finish_build_loop()
     LIBSSL_WATCHOS+=("${TARGETDIR}/lib/libssl.a")
     LIBCRYPTO_WATCHOS+=("${TARGETDIR}/lib/libcrypto.a")
     OPENSSLCONF_SUFFIX="watchos_${ARCH}"
+  elif [[ "${PLATFORM}" == iPhoneSimulator* ]]; then
+    LIBSSL_IOSSIM+=("${TARGETDIR}/lib/libssl.a")
+    LIBCRYPTO_IOSSIM+=("${TARGETDIR}/lib/libcrypto.a")
+    OPENSSLCONF_SUFFIX="iossim_${ARCH}"
   elif [[ "${PLATFORM}" == iPhone* ]]; then
-    echo "[DEBUG] [INFO] [NOTICE]: ${TARGETDIR}/lib/libcrypto.a"
     LIBSSL_IOS+=("${TARGETDIR}/lib/libssl.a")
     LIBCRYPTO_IOS+=("${TARGETDIR}/lib/libcrypto.a")
     OPENSSLCONF_SUFFIX="ios_${ARCH}"
@@ -489,6 +492,8 @@ LIBSSL_MACOS=()
 LIBCRYPTO_MACOS=()
 LIBSSL_IOS=()
 LIBCRYPTO_IOS=()
+LIBSSL_IOSSIM=()
+LIBCRYPTO_IOSSIM=()
 LIBSSL_TVOS=()
 LIBCRYPTO_TVOS=()
 LIBSSL_WATCHOS=()
@@ -515,6 +520,14 @@ if [ ${#LIBSSL_IOS[@]} -gt 0 ]; then
   mkdir -p "${CURRENTPATH}/lib/ios"
   lipo -create ${LIBSSL_IOS[@]} -output "${CURRENTPATH}/lib/ios/libssl.a"
   lipo -create ${LIBCRYPTO_IOS[@]} -output "${CURRENTPATH}/lib/ios/libcrypto.a"
+fi
+
+# Build iOS simulator library (arm64 + x86_64) if selected for build
+if [ ${#LIBSSL_IOSSIM[@]} -gt 0 ]; then
+  echo "Build library for iOS simulator..."
+  mkdir -p "${CURRENTPATH}/lib/iossim"
+  lipo -create ${LIBSSL_IOSSIM[@]} -output "${CURRENTPATH}/lib/iossim/libssl.a"
+  lipo -create ${LIBCRYPTO_IOSSIM[@]} -output "${CURRENTPATH}/lib/iossim/libcrypto.a"
 fi
 
 # Build tvOS library if selected for build
@@ -563,32 +576,35 @@ if [ ${#OPENSSLCONF_ALL[@]} -gt 1 ]; then
       *_macos_i386.h)
         DEFINE_CONDITION="TARGET_OS_OSX && TARGET_CPU_X86"
       ;;
-      *_ios_x86_64.h)
+      *_ios_x86_64.h|*_iossim_x86_64.h)
         DEFINE_CONDITION="TARGET_OS_IOS && TARGET_OS_SIMULATOR && TARGET_CPU_X86_64"
+      ;;
+      *_iossim_arm64.h)
+        DEFINE_CONDITION="TARGET_OS_IOS && TARGET_OS_SIMULATOR && TARGET_CPU_ARM64"
       ;;
       *_ios_i386.h)
         DEFINE_CONDITION="TARGET_OS_IOS && TARGET_OS_SIMULATOR && TARGET_CPU_X86"
       ;;
       *_ios_arm64.h)
-        DEFINE_CONDITION="TARGET_OS_IOS && TARGET_OS_EMBEDDED && TARGET_CPU_ARM64"
+        DEFINE_CONDITION="TARGET_OS_IOS && !TARGET_OS_SIMULATOR && TARGET_CPU_ARM64"
       ;;
       *_ios_armv7s.h)
-        DEFINE_CONDITION="TARGET_OS_IOS && TARGET_OS_EMBEDDED && TARGET_CPU_ARM && defined(__ARM_ARCH_7S__)"
+        DEFINE_CONDITION="TARGET_OS_IOS && !TARGET_OS_SIMULATOR && TARGET_CPU_ARM && defined(__ARM_ARCH_7S__)"
       ;;
       *_ios_armv7.h)
-        DEFINE_CONDITION="TARGET_OS_IOS && TARGET_OS_EMBEDDED && TARGET_CPU_ARM && !defined(__ARM_ARCH_7S__)"
+        DEFINE_CONDITION="TARGET_OS_IOS && !TARGET_OS_SIMULATOR && TARGET_CPU_ARM && !defined(__ARM_ARCH_7S__)"
       ;;
       *_tvos_x86_64.h)
         DEFINE_CONDITION="TARGET_OS_TV && TARGET_OS_SIMULATOR && TARGET_CPU_X86_64"
       ;;
       *_tvos_arm64.h)
-        DEFINE_CONDITION="TARGET_OS_TV && TARGET_OS_EMBEDDED && TARGET_CPU_ARM64"
+        DEFINE_CONDITION="TARGET_OS_TV && !TARGET_OS_SIMULATOR && TARGET_CPU_ARM64"
       ;;
       *_watchos_armv7k.h)
-        DEFINE_CONDITION="TARGET_OS_WATCHOS && TARGET_OS_EMBEDDED && TARGET_CPU_ARMV7K"
+        DEFINE_CONDITION="TARGET_OS_WATCHOS && !TARGET_OS_SIMULATOR && TARGET_CPU_ARMV7K"
       ;;
       *_watchos_arm64_32.h)
-        DEFINE_CONDITION="TARGET_OS_WATCHOS && TARGET_OS_EMBEDDED && TARGET_CPU_ARM64_32"
+        DEFINE_CONDITION="TARGET_OS_WATCHOS && !TARGET_OS_SIMULATOR && TARGET_CPU_ARM64_32"
       ;;
       *)
         # Don't run into unexpected cases by setting the default condition to false

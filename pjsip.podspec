@@ -37,17 +37,7 @@ Pod::Spec.new do |s|
                                 'build/pjproject/src/pjnath/include/**/*',
                                 'build/pjproject/src/pjsip/include/**/*'
                               ]
-  s.ios.vendored_libraries  = [
-                                'build/bcg729/lib/*.a',
-                                'build/openssl/lib/ios/*.a',
-                                'build/opus/dependencies/lib/*.a',
-                                'build/pjproject/src/pjlib/lib/*ios.a',
-                                'build/pjproject/src/pjlib-util/lib/*ios.a',
-                                'build/pjproject/src/pjmedia/lib/*ios.a',
-                                'build/pjproject/src/pjnath/lib/*ios.a',
-                                'build/pjproject/src/pjsip/lib/*ios.a',
-                                'build/pjproject/src/third_party/lib/*ios.a'
-                              ]
+  s.ios.vendored_frameworks = 'build/xcframeworks/*.xcframework'
   s.ios.frameworks          = 'UIKit', 'VideoToolbox', 'AudioToolbox', 'AVFoundation', 'OpenGLES', 'QuartzCore', 'CoreMedia', 'CoreVideo', 'Metal', 'MetalKit'
 
   header_search_paths     = [

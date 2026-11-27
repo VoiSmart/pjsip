@@ -106,8 +106,8 @@ function configure() {
 		# Disable SDL (default: not disabled), not available on every platform
 		# Disable ffmpeg (default: not disabled), using VideoToolbox
 		CONFIGURE="./configure --disable-ffmpeg --disable-sdl"
-	elif [ "$TYPE" == "ios" ]; then
-		# iOS
+	elif [ "$TYPE" == "ios" ] || [ "$TYPE" == "iossim" ]; then
+		# iOS (device and simulator)
 		CONFIGURE="./configure-iphone"
 		echo "#define PJ_CONFIG_IPHONE 1" >> "${PJSIP_CONFIG_PATH}"
 		echo "#undef PJ_IPHONE_OS_HAS_MULTITASKING_SUPPORT" >> "${PJSIP_CONFIG_PATH}"
@@ -138,18 +138,17 @@ function configure() {
 	if [ "$TYPE" == "macos" ]; then
 		# OSX
 		export DEVPATH="${OSX_PLATFORM}/Developer"
+	elif [ "$TYPE" == "iossim" ]; then
+		# iOS simulator (arm64 and x86_64): the simulator min version flag is
+		# required so that arm64 objects are built for the simulator platform
+		export MIN_IOS="-mios-simulator-version-min=${IPHONEOS_DEPLOYMENT_VERSION}"
+		export DEVPATH="${IPHONESIMULATOR_PLATFORM}/Developer"
+		export CFLAGS="${CFLAGS} -O2 ${MIN_IOS}"
+		export LDFLAGS="${LDFLAGS} -O2 ${MIN_IOS}"
 	elif [ "$TYPE" == "ios" ]; then
-		# iOS
-		if [ "$ARCH" == "x86_64" ]; then
-			export DEVPATH="${IPHONESIMULATOR_PLATFORM}/Developer"
-			export CFLAGS="${CFLAGS} -O2 -mios-simulator-version-min=${IPHONEOS_DEPLOYMENT_VERSION}"
-			export LDFLAGS="${LDFLAGS} -O2 -mios-simulator-version-min=${IPHONEOS_DEPLOYMENT_VERSION}"
-		else
-			export MIN_IOS="-miphoneos-version-min=${IPHONEOS_DEPLOYMENT_VERSION}"
-			export DEVPATH="${IPHONEOS_PLATFORM}/Developer"
-			export CFLAGS="${CFLAGS}"
-			export LDFLAGS="${LDFLAGS}"
-		fi
+		# iOS device
+		export MIN_IOS="-miphoneos-version-min=${IPHONEOS_DEPLOYMENT_VERSION}"
+		export DEVPATH="${IPHONEOS_PLATFORM}/Developer"
 	fi
 
 
@@ -172,11 +171,18 @@ function configure() {
 	fi
 	if [[ ${OPENSSL_PREFIX} ]]; then
 		export CFLAGS="${CFLAGS} -I${OPENSSL_PREFIX}/include"
-		if [ "$TYPE" == "ios" ]; then
-			export LDFLAGS="${LDFLAGS} -L${OPENSSL_PREFIX}/lib/ios"
+		if [ "$TYPE" == "ios" ] || [ "$TYPE" == "iossim" ]; then
+			export LDFLAGS="${LDFLAGS} -L${OPENSSL_PREFIX}/lib/${TYPE}"
 		elif [ "$TYPE" == "macos" ]; then
 			export LDFLAGS="${LDFLAGS} -L${OPENSSL_PREFIX}/lib/macos"
 		fi
+	fi
+	# opus and bcg729 provide per-platform libraries in lib/<TYPE>
+	if [[ ${OPUS_PREFIX} ]]; then
+		export LDFLAGS="${LDFLAGS} -L${OPUS_PREFIX}/lib/${TYPE}"
+	fi
+	if [[ ${G729_PREFIX} ]]; then
+		export LDFLAGS="${LDFLAGS} -L${G729_PREFIX}/lib/${TYPE}"
 	fi
 	export LDFLAGS="${LDFLAGS} -lstdc++"
 	export CFLAGS="${CFLAGS} -g"
@@ -276,6 +282,10 @@ function do_lipo() {
 	FIRST_ARCH=$1
 	FIRST_LIB_ARCH=$(lib_arch_name ${FIRST_ARCH})
 
+	for LIB_DIR in ${LIB_PATHS[*]}; do
+		rm -rf "${PJSIP_DIR}/${LIB_DIR}-${TYPE}"
+	done
+
 	for LIB_DIR in ${LIB_PATHS[*]}; do # loop over libs
 		DST_DIR="${PJSIP_DIR}/${LIB_DIR}"
 
@@ -294,8 +304,9 @@ function do_lipo() {
 			done
 
 			if [ "$OPTIONS" != "" ]; then
-				OUTPUT_PREFIX=$(dirname "${DST_DIR}")
-				OUTPUT="${OUTPUT_PREFIX}/lib/${PATTERN_FILE/-${FIRST_LIB_ARCH}-/-}"
+				OUTPUT_DIR="${DST_DIR}-${TYPE}"
+				mkdir -p "${OUTPUT_DIR}"
+				OUTPUT="${OUTPUT_DIR}/${PATTERN_FILE/-${FIRST_LIB_ARCH}-/-}"
 
 				OPTIONS="${OPTIONS} -create -output ${OUTPUT}"
 				echo "$OPTIONS" >> "${TMP}"
@@ -308,11 +319,35 @@ function do_lipo() {
 	done < "${TMP}"
 }
 
+# Merge all the per-type pjproject libraries into a single libpjproject.a
+function merge_pjproject() {
+	TYPE=$1
+	OUTPUT_DIR="${BASE_DIR}/lib/${TYPE}"
+	LIBS=()
+	for LIB_DIR in ${LIB_PATHS[*]}; do
+		for LIB in "${PJSIP_DIR}/${LIB_DIR}-${TYPE}"/*.a; do
+			LIBS+=("${LIB}")
+		done
+	done
+
+	echo "Merging ${#LIBS[@]} libraries into ${OUTPUT_DIR}/libpjproject.a"
+	rm -rf "${OUTPUT_DIR}"
+	mkdir -p "${OUTPUT_DIR}"
+	libtool -static -no_warning_for_no_symbols -o "${OUTPUT_DIR}/libpjproject.a" "${LIBS[@]}"
+}
+
 clone_pjsip "${PJSIP_DIR}" "${PJSIP_VERSION}"
 
 patch_pjsip "${PJSIP_DIR}" "${__DIR__}"
 
-build_arch "x86_64" "${IPHONESIMULATOR_SDK}" "ios"
+# the device slice is built last so that the generated public headers
+# (os_auto.h, m_auto.h, config_auto.h) match the device configuration
+build_arch "x86_64" "${IPHONESIMULATOR_SDK}" "iossim"
+build_arch "arm64" "${IPHONESIMULATOR_SDK}" "iossim"
 build_arch "arm64" "${IPHONEOS_SDK}" "ios"
 
-do_lipo "ios" "x86_64" "arm64"
+do_lipo "ios" "arm64"
+do_lipo "iossim" "arm64" "x86_64"
+
+merge_pjproject "ios"
+merge_pjproject "iossim"

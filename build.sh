@@ -29,7 +29,7 @@ function download() {
 OPENSSL_DIR="${BUILD_DIR}/openssl"
 OPENSSL_ENABLED=
 function openssl() {
-    if [ ! -d "${OPENSSL_DIR}/lib/ios" ]; then
+    if [ ! -f "${OPENSSL_DIR}/lib/ios/libssl.a" ] || [ ! -f "${OPENSSL_DIR}/lib/iossim/libssl.a" ]; then
         if [ ! -d "${OPENSSL_DIR}" ]; then
             mkdir -p "${OPENSSL_DIR}"
         fi
@@ -45,7 +45,7 @@ function openssl() {
 G729_DIR="${BUILD_DIR}/bcg729"
 G729_ENABLED=
 function bcg729() {
-    if [ ! -f "${G729_DIR}/lib/libbcg729.a" ] || [ ! -d "${G729_DIR}/include/bcg729/" ]; then
+    if [ ! -f "${G729_DIR}/lib/ios/libbcg729.a" ] || [ ! -f "${G729_DIR}/lib/iossim/libbcg729.a" ] || [ ! -d "${G729_DIR}/include/bcg729/" ]; then
         "${__DIR__}/bcg729.sh" "${G729_DIR}"
     else
         echo "Using BCG729..."
@@ -58,7 +58,7 @@ function bcg729() {
 OPUS_DIR="${BUILD_DIR}/opus"
 OPUS_ENABLED=
 function opus() {
-    if [ ! -f "${OPUS_DIR}/dependencies/lib/libopus.a" ] || [ ! -d "${OPUS_DIR}/dependencies/include/opus/" ]; then
+    if [ ! -f "${OPUS_DIR}/dependencies/lib/ios/libopus.a" ] || [ ! -f "${OPUS_DIR}/dependencies/lib/iossim/libopus.a" ] || [ ! -d "${OPUS_DIR}/dependencies/include/opus/" ]; then
         "${__DIR__}/opus.sh" "${OPUS_DIR}"
     else
         echo "Using OPUS..."
@@ -84,7 +84,33 @@ function pjsip() {
     "${__DIR__}/pjsip.sh" "${PJSIP_DIR}" "${ARGS[@]}"
 }
 
+# xcframeworks: one device (ios) + one simulator (iossim) slice for each library
+XCFRAMEWORKS_DIR="${BUILD_DIR}/xcframeworks"
+function make_xcframework() {
+    NAME=$1
+    LIB_DIR=$2
+    LIB=$3
+    OUTPUT="${XCFRAMEWORKS_DIR}/${NAME}.xcframework"
+
+    echo "Creating ${NAME}.xcframework..."
+    rm -rf "${OUTPUT}"
+    xcodebuild -create-xcframework \
+        -library "${LIB_DIR}/ios/${LIB}" \
+        -library "${LIB_DIR}/iossim/${LIB}" \
+        -output "${OUTPUT}"
+}
+
+function xcframeworks() {
+    mkdir -p "${XCFRAMEWORKS_DIR}"
+    make_xcframework "libssl" "${OPENSSL_DIR}/lib" "libssl.a"
+    make_xcframework "libcrypto" "${OPENSSL_DIR}/lib" "libcrypto.a"
+    make_xcframework "libopus" "${OPUS_DIR}/dependencies/lib" "libopus.a"
+    make_xcframework "libbcg729" "${G729_DIR}/lib" "libbcg729.a"
+    make_xcframework "pjproject" "${PJSIP_DIR}/lib" "libpjproject.a"
+}
+
 openssl
 opus
 bcg729
 pjsip
+xcframeworks

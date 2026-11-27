@@ -3,6 +3,11 @@
 
 build/*
 
+# xcframeworks (device + simulator slices, used by the podspec)
+!build/xcframeworks
+!build/xcframeworks/**
+build/xcframeworks/**/.DS_Store
+
 # openh264
 !build/openh264
 build/openh264/*

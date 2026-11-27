@@ -4,8 +4,9 @@ PJSIP is a free and open source multimedia communication library written in C la
 
 ## Features
 
-- Supported platforms: iOS8+
-- Supported architectures: armv7, armv7s, arm64, i386, x86_64
+- Supported platforms: iOS 15+
+- Supported architectures: arm64 (device), arm64 and x86_64 (simulator)
+- Libraries are distributed as XCFrameworks (`build/xcframeworks`), so the app can run on the simulator on Apple Silicon Macs
 - IPv6 support
 - OpenSSL support provided by the [OpenSSL-for-iPhone](https://github.com/x2on/OpenSSL-for-iPhone) build script and the [OpenSSL-Universal](https://github.com/krzyzanowskim/OpenSSL) pod
 - Video support provided by the [OpenH264](https://github.com/cisco/openh264)
@@ -25,9 +26,10 @@ See [example](example/ipjsystest) folder for integration example
 
 ## Build manually
 
-1. Run `brew install nasm` to build openh264.
-1. Run [build.sh](build.sh).
-2. Drag generated libraries and headers files into your xcode project.
+1. Make sure the full Xcode is selected (`sudo xcode-select -s /Applications/Xcode.app`), `xcodebuild` is required to create the XCFrameworks.
+2. Run `brew install cmake` (needed to build bcg729).
+3. Run [build.sh](build.sh).
+4. Drag the generated XCFrameworks (`build/xcframeworks`) and headers files into your xcode project.
 
 ## Call for Pull Requests
 
